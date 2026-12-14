@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMBERLINE: Ashes of the Nine Bells — Turn-Based Tactics</title>
+<!--
+  EMBERLINE: Ashes of the Nine Bells
+  Original turn-based tactics on a burning floating cathedral.
+  Systems: BFS/Dijkstra pathfinding with terrain costs, initiative turn order,
+  enemy AI target scoring + telegraphed enemy intent, terrain modifiers
+  (high ground / stained glass / scaffold / lava / bell), 8 unit classes with
+  abilities + cooldowns, 3 maps, 3 difficulties, undo move, keyboard + mouse,
+  WebAudio synth sound with mute, tutorial overlay, win/lose screens.
+  Single self-contained file: inline CSS + JS + SVG, no network, no libraries.
+-->
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#141019;color:#fff7e6;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{background:radial-gradient(1100px 620px at 50% -8%,#2a2138 0%,#141019 62%);min-height:100vh}
+#app{width:1280px;max-width:100vw;height:800px;max-height:100vh;margin:0 auto;display:flex;flex-direction:column;padding:8px 10px;gap:6px}
+header{display:flex;align-items:center;gap:14px;background:linear-gradient(180deg,#2b1f16,#1d150f);border:2px solid #8a6a2f;border-radius:10px;padding:6px 14px;box-shadow:0 4px 18px rgba(0,0,0,.55)}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:27px;letter-spacing:3px;color:#ffd166;text-shadow:0 2px 0 #5a3a00,0 0 18px rgba(255,140,40,.45);white-space:nowrap}
+h1 small{display:block;font-size:10px;letter-spacing:4px;color:#e8d9b0}
+#mapName{font-family:Georgia,serif;font-size:17px;color:#fff7e6;white-space:nowrap}
+#objective{font-size:13px;color:#ffe9b8;background:rgba(255,209,102,.10);border:1px solid #8a6a2f;border-radius:8px;padding:5px 10px;flex:1}
+#objective b{color:#ffd166}
+#roundBadge{font-size:13px;font-weight:700;color:#141019;background:#ffd166;border-radius:8px;padding:6px 10px;white-space:nowrap}
+#turnBar{display:flex;align-items:center;gap:6px;background:rgba(29,21,15,.92);border:1px solid #8a6a2f;border-radius:10px;padding:5px 10px;min-height:58px}
+#turnBar .lbl{font-size:11px;letter-spacing:2px;color:#ffd166;font-weight:700;white-space:nowrap}
+.portrait{position:relative;width:46px;height:46px;border-radius:9px;border:3px solid #555;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;flex:none}
+.portrait svg{width:24px;height:24px}
+.portrait .pn{font-size:8.5px;font-weight:700;line-height:1;text-shadow:0 1px 2px #000}
+.portrait.player{background:linear-gradient(160deg,#2f7bff,#173f8a);border-color:#ffd166}
+.portrait.enemy{background:linear-gradient(160deg,#e63946,#6e1220);border-color:#ff9f1c}
+.portrait.active{outline:3px solid #ffd166;outline-offset:1px;box-shadow:0 0 14px #ffd166;transform:translateY(-3px)}
+.portrait.done{opacity:.38;filter:grayscale(.7)}
+.portrait .act{position:absolute;top:-9px;left:50%;transform:translateX(-50%);background:#ffd166;color:#141019;font-size:8px;font-weight:900;padding:1px 5px;border-radius:6px;letter-spacing:1px}
+main{flex:1;display:grid;grid-template-columns:218px 1fr 238px;gap:8px;min-height:0}
+.panel{background:linear-gradient(180deg,#2b1f16,#1c140e);border:2px solid #8a6a2f;border-radius:10px;padding:10px;overflow:hidden}
+.panel h2{font-size:11px;letter-spacing:2px;color:#ffd166;margin-bottom:7px;border-bottom:1px solid #8a6a2f;padding-bottom:4px}
+#unitCard .uname{font-family:Georgia,serif;font-size:21px;line-height:1.05}
+#unitCard .uclass{font-size:12px;color:#ffd166;font-weight:700;letter-spacing:1px;margin:2px 0 8px}
+.stat{display:flex;justify-content:space-between;font-size:13px;padding:2.5px 0;border-bottom:1px dotted rgba(255,209,102,.25)}
+.stat b{color:#ffe9b8}
+.hpwrap{height:14px;background:#3a0d12;border:1px solid #000;border-radius:7px;overflow:hidden;margin:4px 0 8px;position:relative}
+.hpfill{height:100%;background:linear-gradient(90deg,#3ddc84,#9bf0b8);transition:width .35s}
+.hpfill.low{background:linear-gradient(90deg,#e63946,#ff9f1c)}
+.hpwrap span{position:absolute;inset:0;text-align:center;font-size:10.5px;font-weight:800;color:#fff;text-shadow:0 1px 2px #000;line-height:14px}
+#abilityBox{margin-top:9px;background:rgba(255,209,102,.10);border:1px solid #ffd166;border-radius:8px;padding:7px 9px;font-size:12.5px}
+#abilityBox b{color:#ffd166}
+#previewBox{margin-top:9px;min-height:64px;background:rgba(62,198,216,.10);border:1px solid #3ec6d8;border-radius:8px;padding:7px 9px;font-size:12.5px;line-height:1.45}
+#previewBox b{color:#7fe7f5}
+.controlsHint{margin-top:9px;font-size:11.5px;line-height:1.55;color:#e8d9b0}
+.controlsHint b{color:#fff;background:#4a3520;border:1px solid #8a6a2f;border-radius:4px;padding:0 5px;font-size:10.5px}
+#boardWrap{position:relative;background:radial-gradient(600px 420px at 50% 40%,#3a2b4d,#1a1226 75%);border:2px solid #8a6a2f;border-radius:10px;padding:10px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#board{position:relative;display:grid;gap:3px}
+.tile{position:relative;border:2px solid #3a2f22;border-radius:7px;cursor:pointer;overflow:hidden}
+.tile.stone{background:linear-gradient(145deg,#d8c9a8,#b8a67e)}
+.tile.stone.alt{background:linear-gradient(145deg,#cdbb93,#a8946c)}
+.tile.high{background:linear-gradient(145deg,#f2e2b6,#c9a95e)}
+.tile.glass{background:linear-gradient(135deg,#3ec6d8 0%,#7fe7f5 42%,#e84a7a 100%)}
+.tile.scaffold{background:repeating-linear-gradient(0deg,#9a6a3a 0 9px,#7c5327 9px 12px)}
+.tile.lava{background:radial-gradient(circle at 35% 35%,#ffb347,#ff5a1f 55%,#8f1d00);box-shadow:inset 0 0 16px rgba(255,90,31,.9)}
+.tile.bell{background:radial-gradient(circle at 50% 38%,#ffe9a8,#d9a83c 62%,#8a6a2f)}
+.tile .ticon{position:absolute;top:2px;left:4px;font-size:13px;font-weight:900;color:rgba(40,26,8,.75);text-shadow:0 1px 0 rgba(255,255,255,.5);pointer-events:none}
+.tile.bell .ticon{inset:0;display:flex;align-items:center;justify-content:center;font-size:34px;color:#5a3a00;text-shadow:0 2px 0 #ffe9a8}
+.tile.lava .ticon{font-size:17px;color:#fff0c0;text-shadow:0 1px 3px #8f1d00}
+#squadBox{margin-top:9px;font-size:12.5px;line-height:1.55;background:rgba(47,123,255,.12);border:1px solid #2f7bff;border-radius:8px;padding:7px 9px}
+#squadBox b{color:#7db4ff}
+.tile.move::after{content:"";position:absolute;inset:0;background:rgba(80,180,255,.45);border:3px solid rgba(255,255,255,.9);border-radius:5px;pointer-events:none}
+.tile.atk::before{content:"";position:absolute;inset:0;background:rgba(255,60,60,.40);border:3px dashed rgba(255,220,120,.95);border-radius:5px;pointer-events:none;z-index:1}
+.tile.move.atk::after{background:linear-gradient(135deg,rgba(80,180,255,.55) 50%,rgba(255,60,60,.55) 50%)}
+.tile.path{box-shadow:inset 0 0 0 4px #fff,0 0 12px #7fe7f5;z-index:2}
+.tile.cursor{box-shadow:inset 0 0 0 4px #ffd166;z-index:3}
+.tile:hover{filter:brightness(1.13)}
+.unit{position:absolute;inset:3px;border-radius:50% 50% 46% 46%;border:3px solid #141019;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:4;transition:transform .18s;pointer-events:none}
+.unit.player{background:radial-gradient(circle at 35% 28%,#7db4ff,#2f7bff 55%,#173f8a);box-shadow:0 0 0 2px #ffd166,0 5px 10px rgba(0,0,0,.55)}
+.unit.enemy{background:radial-gradient(circle at 35% 28%,#ff9a8a,#e63946 55%,#6e1220);box-shadow:0 0 0 2px #ff9f1c,0 5px 10px rgba(0,0,0,.55)}
+.unit.boss{inset:0;border-width:4px;box-shadow:0 0 0 3px #ffd166,0 0 22px #ff5a1f}
+.unit svg{width:56%;height:46%}
+.unit .un{font-size:10px;font-weight:900;line-height:1;text-shadow:0 1px 2px #000}
+.unit .uhp{width:82%;height:7px;background:#2a0a0e;border:1px solid #000;border-radius:4px;overflow:hidden;margin-top:2px}
+.unit .uhp i{display:block;height:100%;background:#3ddc84}
+.unit.enemy .uhp i{background:#ff5a5a}
+.unit .uhpn{font-size:9.5px;font-weight:900;text-shadow:0 1px 2px #000;line-height:1.15}
+.unit.activeU{animation:pulse 1s infinite alternate}
+.unit.doneU{opacity:.55;filter:grayscale(.55)}
+.unit.flash{filter:brightness(2.4) saturate(.2)}
+.unit.shake{animation:shake .32s}
+@keyframes pulse{from{transform:scale(1)}to{transform:scale(1.09)}}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.floatTxt{position:absolute;z-index:30;font-weight:900;font-size:22px;color:#ffd166;text-shadow:0 2px 3px #000;pointer-events:none;animation:floatUp 1s forwards}
+@keyframes floatUp{to{transform:translateY(-42px);opacity:0}}
+.proj{position:absolute;z-index:29;width:14px;height:14px;border-radius:50%;background:radial-gradient(circle,#fff,#ffd166 45%,#ff5a1f);box-shadow:0 0 16px #ff9f1c;pointer-events:none;transition:left .34s linear,top .34s linear}
+#banner{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:40;pointer-events:none}
+#banner span{font-family:Georgia,serif;font-size:52px;letter-spacing:6px;color:#ffd166;text-shadow:0 3px 0 #5a3a00,0 0 34px rgba(255,120,30,.8);background:rgba(20,16,25,.55);padding:8px 34px;border:2px solid #ffd166;border-radius:14px}
+#endScreen{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:50;background:rgba(20,16,25,.78);text-align:center}
+#endScreen h2{font-family:Georgia,serif;font-size:58px;letter-spacing:8px;color:#ffd166;text-shadow:0 0 34px rgba(255,160,40,.9)}
+#endScreen p{font-size:16px;color:#ffe9b8;max-width:520px;line-height:1.5}
+.intent{font-size:12.5px;line-height:1.4;background:rgba(230,57,70,.14);border-left:4px solid #e63946;border-radius:6px;padding:6px 8px;margin-bottom:6px}
+.intent b{color:#ffb3ab}
+.legendRow{display:flex;align-items:center;gap:8px;font-size:12px;padding:2.6px 0;line-height:1.25}
+.sw{width:20px;height:20px;border-radius:5px;border:2px solid #3a2f22;flex:none}
+#bellBox{margin-top:8px;font-size:12.5px;background:rgba(255,209,102,.10);border:1px solid #8a6a2f;border-radius:8px;padding:7px 9px;line-height:1.45}
+footer{display:flex;align-items:center;gap:7px;background:rgba(29,21,15,.94);border:1px solid #8a6a2f;border-radius:10px;padding:6px 10px}
+button,select{background:linear-gradient(180deg,#4a3520,#2e2013);color:#fff7e6;border:2px solid #c9a95e;border-radius:8px;padding:8px 13px;font-size:13.5px;font-weight:700;cursor:pointer;font-family:inherit}
+button:hover:not(:disabled),select:hover{filter:brightness(1.3)}
+button:disabled{opacity:.38;cursor:not-allowed}
+button.primary{background:linear-gradient(180deg,#ffd166,#d9a83c);color:#241703;border-color:#fff0c0}
+#log{flex:1;font-size:13px;color:#ffe9b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tutStrip{font-size:12.5px;color:#141019;background:linear-gradient(90deg,#ffd166,#ffb347);border-radius:8px;padding:5px 12px;font-weight:700;text-align:center}
+#tutModal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,7,16,.72);z-index:90}
+#tutModal .box{width:640px;max-width:94vw;max-height:92vh;overflow:auto;background:linear-gradient(180deg,#2b1f16,#1c140e);border:3px solid #ffd166;border-radius:14px;padding:22px 26px;line-height:1.6;font-size:14.5px}
+#tutModal h2{font-family:Georgia,serif;color:#ffd166;letter-spacing:2px;margin-bottom:10px}
+#tutModal b{color:#ffd166}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>EMBERLINE<small>ASHES OF THE NINE BELLS</small></h1>
+    <div id="mapName">Map 1: Rooftop of First Bell</div>
+    <div id="objective"><b>Objective:</b> <span id="objText"></span></div>
+    <div id="roundBadge">Turn 1 / 12</div>
+  </header>
+  <div id="turnBar"><span class="lbl">TURN<br>ORDER</span><div id="portraits" style="display:flex;gap:6px"></div><span id="phaseLbl" style="margin-left:auto;font-weight:800;color:#7db4ff"></span></div>
+  <main>
+    <section class="panel" id="unitCard"></section>
+    <section id="boardWrap">
+      <div id="board"></div>
+      <div id="banner"><span id="bannerTxt"></span></div>
+      <div id="endScreen"></div>
+    </section>
+    <aside class="panel">
+      <h2>⚠ ENEMY INTENT</h2>
+      <div id="intentBox"></div>
+      <h2 style="margin-top:10px">TERRAIN LEGEND</h2>
+      <div id="legend"></div>
+      <div id="bellBox"></div>
+    </aside>
+  </main>
+  <div id="tutStrip">Tutorial: Click your glowing unit → <span style="color:#0b4d8f">blue tiles = move</span> → <span style="color:#a3121f">red tiles = attack range</span> → End Turn. Enemy plans are shown on the right.</div>
+  <footer>
+    <button id="btnEnd" class="primary">End Turn (E)</button>
+    <button id="btnUndo">Undo Move (U)</button>
+    <button id="btnAbility">Ability (A)</button>
+    <select id="selMap" title="Choose map">
+      <option value="0">Map 1 · First Bell</option>
+      <option value="1">Map 2 · Glass Canal</option>
+      <option value="2">Map 3 · Ninth Bell</option>
+    </select>
+    <select id="selDiff" title="Difficulty">
+      <option value="story">Story</option>
+      <option value="standard" selected>Standard</option>
+      <option value="brutal">Brutal</option>
+    </select>
+    <button id="btnSound">♪ Sound On (M)</button>
+    <button id="btnHelp">? Help (H)</button>
+    <div id="log"></div>
+  </footer>
+</div>
+<div id="tutModal"><div class="box">
+  <h2>HOW TO PLAY — EMBERLINE</h2>
+  <p><b>Goal:</b> Defeat the Cinder Choir (on Map 3, slay Choirmaster Vex) before the turn limit ends or the great bell falls. You lose if all Bellwardens fall, the turn limit expires, or Bell HP reaches 0.</p>
+  <p><b>Turn order:</b> Units act by Initiative, shown in the top bar. The gold-framed unit is active: it may move once and attack or use its ability once, in any order.</p>
+  <p><b>Mouse:</b> Click a blue tile to move (hover previews the path), click a red enemy to attack (hover shows damage + hit chance), click any unit to inspect it.</p>
+  <p><b>Keyboard:</b> Arrow keys (or W/S/D) move the gold cursor, Enter/Space confirms, E ends turn, A ability, U undo move (before attacking), Tab/Q inspects next ally, 1/2/3 switch map, M mute, H help, Esc cancels.</p>
+  <p><b>Terrain:</b> High Ground grants archers/mages +1 range and +15% hit. Stained Glass grants +20% evade but the unit there takes +2 damage when hit. Scaffold costs 2 movement. Lava/Void is impassable. Standing on the Bell tile: a Bellwarden heals the team, a Cinder damages the bell.</p>
+  <p><b>Enemy intent:</b> The right panel telegraphs what the next enemies plan to do. Enemies hunt killable and wounded targets, use abilities when ready, and retreat below 25% HP (the boss never retreats).</p>
+  <p><b>Abilities</b> have cooldowns shown in the left panel. Difficulty changes enemy HP and damage by about 25–30%.</p>
+  <p style="text-align:center;margin-top:14px"><button id="btnCloseTut" class="primary">Close (Esc)</button></p>
+</div></div>
+<script>
+"use strict";
+/* ================= DATA ================= */
+const ICONS={
+ warden:'<path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6z"/><path d="M12 7v10M8.5 10h7"/>',
+ archer:'<path d="M7 3c6 5 6 13 0 18"/><path d="M7 3v18M7 12h13M16 8l4 4-4 4"/>',
+ bellmage:'<path d="M12 4a6 6 0 0 1 6 6c0 4 1.5 5.5 3 7H3c1.5-1.5 3-3 3-7a6 6 0 0 1 6-6z"/><circle cx="12" cy="20" r="2"/>',
+ runner:'<path d="M13 2L5 13h5l-2 9 9-12h-5z"/>',
+ brute:'<path d="M5 20L16 9"/><path d="M13 3c4 1 7 4 8 8-4-1-7-4-8-8z"/><path d="M10 6c3 0 5 2 6 5-3 0-5-2-6-5z"/>',
+ carcher:'<path d="M4 8h16M12 8v12M8 20h8"/><path d="M4 8c2 4 5 6 8 6s6-2 8-6"/>',
+ acolyte:'<path d="M12 3c1 4-4 6-4 10a4.5 4.5 0 0 0 9 0c0-2-1-3.5-2-5-.3 1.2-1 2-2 2.5C13.5 8 13 5 12 3z"/>',
+ vex:'<path d="M6 4h12l-1 9a5 5 0 0 1-10 0z"/><circle cx="9.5" cy="10" r="1.4"/><circle cx="14.5" cy="10" r="1.4"/><path d="M9 17c1 1 5 1 6 0M5 4L3 2M19 4l2-2"/>'};
+const CLASSES={
+ warden:{label:"Warden",side:"player",hp:36,move:3,rmin:1,rmax:1,atk:10,def:4,init:8,ability:"Shield Wall",cdMax:3,abDesc:"+3 Defense to self & adjacent allies until next round."},
+ archer:{label:"Archer",side:"player",hp:23,move:4,rmin:2,rmax:3,atk:9,def:1,init:18,ability:"Piercing Shot",cdMax:3,abDesc:"Shoot every enemy in a straight line up to 4 tiles."},
+ bellmage:{label:"Bellmage",side:"player",hp:21,move:3,rmin:1,rmax:2,atk:11,def:0,init:12,ability:"Toll Nova",cdMax:3,abDesc:"Bell shockwave: damage all enemies in a 3x3 area within range 3."},
+ runner:{label:"Runner",side:"player",hp:21,move:6,rmin:1,rmax:1,atk:8,def:1,init:16,ability:"Dash",cdMax:2,abDesc:"+2 movement this turn, even after moving."},
+ brute:{label:"Cinder Brute",side:"enemy",hp:38,move:3,rmin:1,rmax:1,atk:12,def:3,init:7,ability:"Cinder Slam",cdMax:3,abDesc:"Heavy adjacent slam for +5 damage."},
+ carcher:{label:"Cinder Archer",side:"enemy",hp:23,move:4,rmin:2,rmax:3,atk:9,def:1,init:14,ability:"Ember Volley",cdMax:3,abDesc:"Long shot for +3 damage."},
+ acolyte:{label:"Ember Acolyte",side:"enemy",hp:21,move:3,rmin:1,rmax:2,atk:11,def:0,init:11,ability:"Ember Hex",cdMax:3,abDesc:"Hex that burns the target for extra damage."},
+ vex:{label:"Choirmaster Vex",side:"enemy",hp:74,move:3,rmin:1,rmax:3,atk:14,def:3,init:13,ability:"Doom Toll",cdMax:3,abDesc:"AoE toll around a target; summons acolytes when wounded.",boss:true}};
+const TERRAIN={
+ ".":{name:"Stone Roof",cost:1,icon:"",cls:"stone",desc:"Normal rooftop stone."},
+ "H":{name:"High Ground",cost:1,icon:"▲",cls:"high",desc:"+1 range for Archer/Mage, +15% hit."},
+ "G":{name:"Stained Glass",cost:1,icon:"◆",cls:"glass",desc:"+20% evade, but +2 damage taken when hit."},
+ "S":{name:"Scaffold",cost:2,icon:"▦",cls:"scaffold",desc:"Wooden scaffold: costs 2 movement."},
+ "L":{name:"Lava / Void",cost:Infinity,icon:"♨",cls:"lava",desc:"Impassable burning void."},
+ "B":{name:"Great Bell",cost:1,icon:"♫",cls:"bell",desc:"Bellwarden here heals team; Cinder here damages the bell."}};
+const DIFF={story:{hp:0.75,dmg:0.75,label:"Story"},standard:{hp:1,dmg:1,label:"Standard"},brutal:{hp:1.3,dmg:1.3,label:"Brutal"}};
+const MAPS=[
+ {name:"Map 1: Rooftop of First Bell",limit:12,bellHp:20,
+  objective:"Defeat all Cinder Choir before the bell falls (Turn ≤ 12)",
+  rows:["....HH....",".SS....GG.",".S...B..G.","..GG..SS..","..G.LL.S..",".SS.LL.GG.",".S......S.","....HH...."],
+  spawns:[["archer","Lyra",3,4],["runner","Fen",1,6],["bellmage","Mira",4,6],["warden","Bram",6,6],
+          ["acolyte","Pyra",3,2],["carcher","Sable",6,3],["brute","Grukk",7,4],["carcher","Vessa",8,2]]},
+ {name:"Map 2: Stained-Glass Canal",limit:14,bellHp:20,
+  objective:"Cross the glass canal bridge and defeat the Cinder Choir (Turn ≤ 14)",
+  rows:["....LGL....",".SS.LGL.GG.","..H.LGL.H..",".S..LGL..S.","..SS.B.SS..",".GG.LGL.GG.","..H.LGL.H..","....LGL...."],
+  spawns:[["archer","Lyra",2,4],["runner","Fen",1,3],["bellmage","Mira",2,5],["warden","Bram",3,4],["runner","Wren",1,6],
+          ["carcher","Sable",8,2],["brute","Grukk",7,4],["acolyte","Pyra",8,5],["brute","Hask",9,3],["carcher","Vessa",9,6],["acolyte","Nox",7,6]]},
+ {name:"Map 3: The Ninth Bell Burns",limit:11,bellHp:15,
+  objective:"Slay Choirmaster Vex before the Ninth Bell falls (Turn ≤ 11)",
+  rows:["....LL......",".SS.LL..GG..","..H..LL..H..",".G...B...G..","..LL....LL..",".S.LL..LL.S.","..G..HH..G..",".SS......SS.","....LL......"],
+  spawns:[["archer","Lyra",2,7],["runner","Fen",1,6],["bellmage","Mira",3,6],["warden","Bram",2,5],["archer","Ilya",4,7],
+          ["vex","Vex",8,3],["brute","Grukk",7,4],["carcher","Sable",10,2],["acolyte","Pyra",9,6],["brute","Hask",10,5],["carcher","Vessa",11,3],["acolyte","Nox",8,6],["brute","Morv",11,6]]}];
+/* ================= PURE LOGIC (mirrored in test-logic.mjs) ================= */
+const key=(x,y)=>x+","+y, dist=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
+function terrainAt(map,x,y){return TERRAIN[map.rows[y][x]];}
+function reachable(map,units,unit,movePts){
+  const occ=new Set(units.filter(u=>u.hp>0&&u!==unit).map(u=>key(u.x,u.y)));
+  const best=new Map([[key(unit.x,unit.y),{x:unit.x,y:unit.y,cost:0,path:[{x:unit.x,y:unit.y}]}]]);
+  const q=[best.get(key(unit.x,unit.y))];
+  while(q.length){q.sort((a,b)=>a.cost-b.cost);const cur=q.shift();
+    for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const x=cur.x+dx,y=cur.y+dy;
+      if(x<0||y<0||y>=map.rows.length||x>=map.rows[0].length)continue;
+      const t=terrainAt(map,x,y);if(!isFinite(t.cost)||occ.has(key(x,y)))continue;
+      const cost=cur.cost+t.cost;if(cost>movePts)continue;
+      const old=best.get(key(x,y));
+      if(!old||cost<old.cost){const n={x,y,cost,path:[...cur.path,{x,y}]};best.set(key(x,y),n);q.push(n);}}}
+  return best;}
+function effRange(map,unit){let rmax=unit.rmax;
+  if(map.rows[unit.y][unit.x]==="H"&&["archer","bellmage","carcher","acolyte","vex"].includes(unit.cls))rmax+=1;
+  return{rmin:unit.rmin,rmax};}
+function attackTiles(map,unit){const{rmin,rmax}=effRange(map,unit),out=[];
+  for(let y=0;y<map.rows.length;y++)for(let x=0;x<map.rows[0].length;x++){
+    const d=Math.abs(x-unit.x)+Math.abs(y-unit.y);if(d>=rmin&&d<=rmax)out.push({x,y});}
+  return out;}
+function damagePreview(map,atk,def,bonus=0){
+  let dmg=Math.max(1,atk.atk+bonus-def.def-(def.shield||0));
+  if(map.rows[def.y][def.x]==="G")dmg+=2;
+  let hit=85;if(map.rows[atk.y][atk.x]==="H")hit+=15;if(map.rows[def.y][def.x]==="G")hit-=20;
+  return{dmg,hit:Math.max(5,Math.min(100,hit))};}
+function turnOrder(units){return units.filter(u=>u.hp>0).slice().sort((a,b)=>b.init-a.init||a.name.localeCompare(b.name));}
+function aiScoreTarget(map,enemy,target){
+  const p=damagePreview(map,enemy,target);let s=0;
+  if(p.dmg>=target.hp)s+=120;               /* killable first */
+  s+=(1-target.hp/target.maxHp)*55;         /* wounded prey */
+  s-=dist(enemy,target)*4;                  /* prefer near */
+  if(target.cls==="bellmage"||target.cls==="archer")s+=10;
+  return s;}
+function aiChooseTarget(map,enemy,foes){
+  return foes.filter(f=>f.hp>0).slice().sort((a,b)=>aiScoreTarget(map,enemy,b)-aiScoreTarget(map,enemy,a))[0]||null;}
+function checkEnd(state){
+  const players=state.units.filter(u=>u.side==="player"&&u.hp>0);
+  const enemies=state.units.filter(u=>u.side==="enemy"&&u.hp>0);
+  const boss=state.units.find(u=>u.cls==="vex");
+  if(boss&&boss.hp<=0)return"win";
+  if(enemies.length===0)return"win";
+  if(players.length===0)return"lose";
+  if(state.bellHp<=0)return"lose";
+  if(state.round>state.limit)return"lose";
+  return null;}
+function applyDifficulty(clsKey,diffKey){const c=CLASSES[clsKey],d=DIFF[diffKey];
+  if(c.side!=="enemy")return{hp:c.hp,atk:c.atk};
+  return{hp:Math.round(c.hp*d.hp),atk:Math.max(1,Math.round(c.atk*d.dmg))};}
+/* ================= STATE ================= */
+let S=null,selected=null,hover=null,cursor={x:3,y:4},abilityMode=false,busy=false,muted=false,audioCtx=null,uid=0;
+function loadMap(mapIdx,diffKey){
+  const map=MAPS[mapIdx];uid=0;
+  const units=map.spawns.map(([cls,name,x,y])=>{const c=CLASSES[cls],st=applyDifficulty(cls,diffKey);
+    return{id:++uid,cls,name,x,y,side:c.side,label:c.label,hp:st.hp,maxHp:st.hp,move:c.move,
+      rmin:c.rmin,rmax:c.rmax,atk:st.atk,def:c.def,init:c.init,ability:c.ability,cdMax:c.cdMax,
+      abDesc:c.abDesc,boss:!!c.boss,cd:0,acted:false,moved:false,attacked:false,shield:0,extraMove:0,summons:0};});
+  S={mapIdx,map,diff:diffKey,units,round:1,limit:map.limit,bellHp:map.bellHp,bellMax:map.bellHp,over:null,undo:null};
+  const order=turnOrder(units);S.activeId=order[0].id;
+  selected=units.find(u=>u.id===S.activeId);cursor={x:selected.x,y:selected.y};
+  abilityMode=false;busy=false;
+  document.getElementById("mapName").textContent=map.name;
+  document.getElementById("objText").textContent=map.objective;
+  document.getElementById("selMap").value=String(mapIdx);
+  document.getElementById("selDiff").value=diffKey;
+  document.getElementById("endScreen").style.display="none";
+  log(selected.name+" can move "+selected.move+" · range "+selected.rmin+"–"+effRange(map,selected).rmax+" · "+DIFF[diffKey].label);
+  render();}
+function activeUnit(){return S.units.find(u=>u.id===S.activeId&&u.hp>0)||null;}
+function unitAt(x,y){return S.units.find(u=>u.hp>0&&u.x===x&&u.y===y)||null;}
+function log(msg){document.getElementById("log").textContent=msg;}
+/* ================= ENEMY AI PLANNING (intent = same brain) ================= */
+function planEnemy(e){
+  const foes=S.units.filter(u=>u.side==="player"&&u.hp>0);
+  const target=aiChooseTarget(S.map,e,foes);
+  if(!target)return{target:null,dest:{x:e.x,y:e.y},canAttack:false,text:e.name+" waits."};
+  const reach=[...reachable(S.map,S.units,e,e.move).values()];
+  if(e.hp<e.maxHp*0.25&&!e.boss){
+    const dest=reach.slice().sort((a,b)=>{
+      const da=Math.min(...foes.map(f=>Math.abs(a.x-f.x)+Math.abs(a.y-f.y)));
+      const db=Math.min(...foes.map(f=>Math.abs(b.x-f.x)+Math.abs(b.y-f.y)));
+      return db-da||a.cost-b.cost;})[0];
+    return{target,dest,canAttack:false,retreat:true,text:e.name+" is wounded and will retreat from "+target.name+"."};}
+  const{rmin,rmax}=effRange(S.map,e);
+  const spots=reach.filter(p=>{const d=Math.abs(p.x-target.x)+Math.abs(p.y-target.y);return d>=rmin&&d<=rmax;});
+  let dest,canAttack=false;
+  if(spots.length){canAttack=true;
+    dest=spots.slice().sort((a,b)=>(S.map.rows[b.y][b.x]==="H")-(S.map.rows[a.y][a.x]==="H")||a.cost-b.cost)[0];}
+  else dest=reach.slice().sort((a,b)=>{
+    const da=Math.abs(a.x-target.x)+Math.abs(a.y-target.y),db=Math.abs(b.x-target.x)+Math.abs(b.y-target.y);
+    return da-db||a.cost-b.cost;})[0];
+  const useAbility=canAttack&&e.cd===0&&(e.boss||damagePreview(S.map,e,target).dmg>=target.hp-4||e.hp<e.maxHp*0.6);
+  const verb=e.cls==="brute"?"slam":(e.cls==="acolyte"?"hex":(e.cls==="vex"?"toll upon":"shoot"));
+  const ghost={...e,x:dest.x,y:dest.y};
+  const p=damagePreview(S.map,ghost,target,useAbility?3:0);
+  const text=canAttack
+    ?e.name+" will "+(useAbility?"use "+e.ability+" on ":verb+" ")+target.name+" for ~"+p.dmg+" dmg ("+p.hit+"% hit)."
+    :e.name+" will advance toward "+target.name+".";
+  return{target,dest,canAttack,useAbility,text};}
+/* ================= RENDER ================= */
+const $=id=>document.getElementById(id);
+function svgIcon(cls,color){return '<svg viewBox="0 0 24 24" fill="none" stroke="'+color+'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+ICONS[cls]+'</svg>';}
+function render(){
+  const map=S.map,W=map.rows[0].length,H=map.rows.length;
+  const wrap=$("boardWrap"),tile=Math.max(44,Math.min(76,Math.floor((wrap.clientWidth-24-(W-1)*3)/W),Math.floor((wrap.clientHeight-24-(H-1)*3)/H)));
+  S.tile=tile;
+  const act=activeUnit();
+  let moveSet=new Map(),atkSet=new Set();
+  if(act&&act.side==="player"&&!S.over){
+    if(!act.moved)moveSet=reachable(S.map,S.units,act,act.move+act.extraMove);
+    if(!act.attacked)atkSet=new Set(attackTiles(map,act).map(p=>key(p.x,p.y)));}
+  const board=$("board");
+  board.style.gridTemplateColumns="repeat("+W+","+tile+"px)";
+  board.innerHTML="";
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const ch=map.rows[y][x],t=TERRAIN[ch],d=document.createElement("div");
+    d.className="tile "+t.cls+(((x+y)%2)?" alt":"");
+    d.style.width=tile+"px";d.style.height=tile+"px";d.dataset.x=x;d.dataset.y=y;
+    if(moveSet.has(key(x,y))&&!(x===act.x&&y===act.y))d.classList.add("move");
+    if(atkSet.has(key(x,y)))d.classList.add("atk");
+    if(cursor.x===x&&cursor.y===y)d.classList.add("cursor");
+    d.title=t.name+" — "+t.desc;
+    d.innerHTML='<span class="ticon">'+t.icon+'</span>';
+    const u=unitAt(x,y);
+    if(u){const el=document.createElement("div");
+      el.className="unit "+u.side+(u.boss?" boss":"")+(act&&u.id===act.id?" activeU":"")+(u.acted?" doneU":"");
+      el.id="unit-"+u.id;
+      el.innerHTML=svgIcon(u.cls,u.side==="player"?"#ffd166":"#ffe1a8")+
+        '<span class="un">'+u.name+'</span>'+
+        '<span class="uhp"><i style="width:'+Math.max(0,u.hp/u.maxHp*100)+'%"></i></span>'+
+        '<span class="uhpn">'+u.hp+"/"+u.maxHp+" HP</span>";
+      d.appendChild(el);}
+    d.addEventListener("click",()=>onTile(x,y));
+    d.addEventListener("mouseenter",()=>onHover(x,y));
+    board.appendChild(d);}
+  /* turn order portraits */
+  const order=turnOrder(S.units);
+  $("portraits").innerHTML=order.map(u=>
+    '<div class="portrait '+u.side+(act&&u.id===act.id?" active":"")+(u.acted?" done":"")+'" data-uid="'+u.id+'" title="'+u.name+" · "+u.label+" · Initiative "+u.init+'">'+
+    (act&&u.id===act.id?'<span class="act">ACTIVE</span>':"")+svgIcon(u.cls,"#fff")+
+    '<span class="pn">'+u.name+"</span></div>").join("");
+  document.querySelectorAll(".portrait").forEach(p=>p.addEventListener("click",()=>{
+    const u=S.units.find(v=>v.id===+p.dataset.uid);if(u){selected=u;cursor={x:u.x,y:u.y};sfx("click");render();}}));
+  $("phaseLbl").textContent=S.over?"":(act?(act.side==="player"?"YOUR MOVE — "+act.name:"ENEMY TURN — "+act.name):"");
+  $("phaseLbl").style.color=act&&act.side==="enemy"?"#ff9a8a":"#7db4ff";
+  $("roundBadge").textContent="Turn "+Math.min(S.round,S.limit)+" / "+S.limit+" · "+DIFF[S.diff].label;
+  renderUnitCard();renderIntent();renderSide();renderButtons();}
+function renderUnitCard(){
+  const u=selected||activeUnit();if(!u)return;
+  const{rmin,rmax}=effRange(S.map,u),t=terrainAt(S.map,u.x,u.y);
+  $("unitCard").innerHTML="<h2>"+(u.side==="player"?"BELLWARDEN":"CINDER CHOIR")+" — SELECTED</h2>"+
+   '<div class="uname">'+u.name+'</div><div class="uclass">'+u.label.toUpperCase()+(u.boss?" · BOSS":"")+"</div>"+
+   '<div class="hpwrap"><div class="hpfill'+(u.hp<u.maxHp*0.35?" low":"")+'" style="width:'+Math.max(0,u.hp/u.maxHp*100)+'%"></div><span>'+u.hp+" / "+u.maxHp+" HP</span></div>"+
+   '<div class="stat"><span>Move</span><b>'+u.move+(u.extraMove?" +"+u.extraMove:"")+'</b></div>'+
+   '<div class="stat"><span>Attack range</span><b>'+rmin+"–"+rmax+'</b></div>'+
+   '<div class="stat"><span>Attack / Defense</span><b>'+u.atk+" / "+u.def+(u.shield?" (+"+u.shield+" shield)":"")+'</b></div>'+
+   '<div class="stat"><span>Initiative</span><b>'+u.init+'</b></div>'+
+   '<div class="stat"><span>Terrain</span><b>'+t.name+'</b></div>'+
+   '<div id="abilityBox"><b>'+u.ability+"</b> — "+u.abDesc+"<br>Cooldown: <b>"+(u.cd>0?u.cd+" turn(s)":"READY")+"</b></div>"+
+   '<div id="previewBox">Hover a tile or enemy for path, damage and hit preview.</div>'+
+   '<div class="controlsHint"><b>Click</b> move / attack · <b>Arrows/W·S·D</b> cursor · <b>Enter</b> confirm · <b>E</b> end · <b>A</b> ability · <b>U</b> undo · <b>H</b> help</div>'+
+   '<div id="squadBox"><b>Bellwardens standing: '+S.units.filter(v=>v.side==="player"&&v.hp>0).length+"</b> · Cinder Choir remaining: "+S.units.filter(v=>v.side==="enemy"&&v.hp>0).length+'<br>Tip: enemy intent is real — move wounded units out of the line of fire.</div>';}
+function renderIntent(){
+  const order=turnOrder(S.units).filter(u=>u.side==="enemy"&&!u.acted);
+  const next=order.slice(0,3);
+  $("intentBox").innerHTML=S.over?'<div class="intent">The battle is decided.</div>'
+    :(next.length?next.map(e=>'<div class="intent"><b>'+e.name+"</b> ("+e.label+"): "+planEnemy(e).text.replace(e.name+" ","")+"</div>").join("")
+                 :'<div class="intent">All Cinder Choir have acted this turn.</div>');}
+function renderSide(){
+  $("legend").innerHTML=Object.values(TERRAIN).map(t=>{
+    const bg={stone:"linear-gradient(145deg,#d8c9a8,#b8a67e)",high:"linear-gradient(145deg,#f2e2b6,#c9a95e)",
+      glass:"linear-gradient(135deg,#3ec6d8,#e84a7a)",scaffold:"repeating-linear-gradient(0deg,#9a6a3a 0 5px,#7c5327 5px 7px)",
+      lava:"radial-gradient(circle,#ffb347,#ff5a1f)",bell:"radial-gradient(circle,#ffe9a8,#d9a83c)"}[t.cls];
+    return '<div class="legendRow"><span class="sw" style="background:'+bg+'"></span><span><b>'+t.name+"</b> — "+t.desc+"</span></div>";}).join("");
+  $("bellBox").innerHTML="<b>♫ Great Bell HP: "+Math.max(0,S.bellHp)+" / "+S.bellMax+"</b><br>Win: defeat the Cinder Choir"+(S.mapIdx===2?" (slay Vex)":"")+". Lose: all Bellwardens fall, turn limit ends, or the bell falls.";}
+function renderButtons(){
+  const act=activeUnit(),mine=act&&act.side==="player"&&!S.over&&!busy;
+  $("btnEnd").disabled=!mine;
+  $("btnUndo").disabled=!(mine&&S.undo&&!act.attacked);
+  const ab=$("btnAbility");
+  ab.disabled=!(mine&&act.cd===0&&!act.attacked);
+  ab.textContent=mine?("Ability: "+act.ability+(act.cd>0?" (CD "+act.cd+")":"")+" (A)"):"Ability (A)";
+  $("btnSound").textContent=muted?"♪ Sound Off (M)":"♪ Sound On (M)";}
+function setPreview(html){const p=$("previewBox");if(p)p.innerHTML=html;}
+function onHover(x,y){
+  hover={x,y};cursor={x,y};
+  document.querySelectorAll(".tile.cursor").forEach(t=>t.classList.remove("cursor"));
+  document.querySelectorAll(".tile.path").forEach(t=>t.classList.remove("path"));
+  const tileEl=document.querySelector('.tile[data-x="'+x+'"][data-y="'+y+'"]');
+  if(tileEl)tileEl.classList.add("cursor");
+  const act=activeUnit(),u=unitAt(x,y),t=terrainAt(S.map,x,y);
+  if(act&&act.side==="player"&&u&&u.side==="enemy"&&!act.attacked){
+    const d=dist(act,u),{rmin,rmax}=effRange(S.map,act),p=damagePreview(S.map,act,u);
+    setPreview(d>=rmin&&d<=rmax
+      ?"<b>Attack "+u.name+"</b> ("+u.label+"): <b>"+p.dmg+" damage</b>, <b>"+p.hit+"% hit</b>. Target HP "+u.hp+"/"+u.maxHp+". Click to strike."
+      :"<b>"+u.name+"</b> is out of range (distance "+d+", your range "+rmin+"–"+rmax+"). Move closer first.");
+    return;}
+  if(act&&act.side==="player"&&!act.moved){
+    const reach=reachable(S.map,S.units,act,act.move+act.extraMove),r=reach.get(key(x,y));
+    if(r&&!(x===act.x&&y===act.y)){
+      r.path.forEach(p=>{const el=document.querySelector('.tile[data-x="'+p.x+'"][data-y="'+p.y+'"]');if(el)el.classList.add("path");});
+      setPreview("<b>Move "+act.name+"</b> here: path cost <b>"+r.cost+"</b> of "+(act.move+act.extraMove)+". Terrain: <b>"+t.name+"</b> — "+t.desc);
+      return;}}
+  setPreview("<b>"+t.name+"</b> — "+t.desc+(u?"<br><b>"+u.name+"</b> · "+u.label+" · "+u.hp+"/"+u.maxHp+" HP · range "+u.rmin+"–"+u.rmax+".":""));}
+/* ================= AUDIO (WebAudio synth) ================= */
+function sfx(kind){
+  if(muted)return;
+  try{
+    audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==="suspended")audioCtx.resume();
+    const notes={click:[660,.06,"sine"],move:[330,.09,"triangle"],hit:[140,.16,"sawtooth"],
+      miss:[220,.12,"sine"],ability:[880,.22,"triangle"],bell:[523,.7,"sine"],death:[90,.4,"sawtooth"]}[kind]||[440,.08,"sine"];
+    const o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime;
+    o.type=notes[2];o.frequency.setValueAtTime(notes[0],t);
+    if(kind==="bell"){o.frequency.setValueAtTime(784,t+.18);}
+    g.gain.setValueAtTime(.14,t);g.gain.exponentialRampToValueAtTime(.001,t+notes[1]);
+    o.connect(g).connect(audioCtx.destination);o.start(t);o.stop(t+notes[1]+.02);
+  }catch(e){/* audio optional */}}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function tileCenter(x,y){const t=S.tile||60;return{px:x*(t+3)+t/2,py:y*(t+3)+t/2};}
+function floatText(x,y,txt,color){
+  const c=tileCenter(x,y),el=document.createElement("div");
+  el.className="floatTxt";el.textContent=txt;el.style.color=color||"#ffd166";
+  el.style.left=(c.px-16)+"px";el.style.top=(c.py-24)+"px";
+  $("board").appendChild(el);setTimeout(()=>el.remove(),1050);}
+async function projectile(a,b){
+  const board=$("board"),el=document.createElement("div");el.className="proj";
+  const ca=tileCenter(a.x,a.y),cb=tileCenter(b.x,b.y);
+  el.style.left=(ca.px-7)+"px";el.style.top=(ca.py-7)+"px";board.appendChild(el);
+  await sleep(30);el.style.left=(cb.px-7)+"px";el.style.top=(cb.py-7)+"px";
+  await sleep(360);el.remove();}
+async function animateMove(unit,path){
+  for(const step of path.slice(1)){unit.x=step.x;unit.y=step.y;sfx("move");render();await sleep(150);}}
+async function strike(atk,def,bonus,label){
+  if(dist(atk,def)>1)await projectile(atk,def);
+  const p=damagePreview(S.map,atk,def,bonus||0);
+  const roll=Math.random()*100;
+  if(roll>p.hit){floatText(def.x,def.y,"MISS","#bfe9ff");sfx("miss");
+    log(atk.name+(label?" uses "+label:" attacks")+" — "+def.name+" evades! ("+p.hit+"% hit)");render();await sleep(420);return 0;}
+  def.hp=Math.max(0,def.hp-p.dmg);sfx("hit");
+  render();
+  const el=$("unit-"+def.id);if(el){el.classList.add("flash","shake");}
+  floatText(def.x,def.y,"-"+p.dmg,def.side==="enemy"?"#ffd166":"#ff8a7a");
+  log(atk.name+(label?" uses "+label:" hits")+" "+def.name+" for "+p.dmg+" damage."+(def.hp<=0?" "+def.name+" falls!":" "+def.name+" HP "+def.hp+"/"+def.maxHp+"."));
+  if(def.hp<=0)sfx("death");
+  await sleep(480);render();return p.dmg;}
+/* ================= TURN FLOW ================= */
+function banner(txt,ms){$("bannerTxt").textContent=txt;$("banner").style.display="flex";
+  setTimeout(()=>$("banner").style.display="none",ms||1100);}
+function finishIfEnded(){
+  const end=checkEnd(S);if(!end||S.over)return false;
+  S.over=end;busy=false;
+  const alive=S.units.filter(u=>u.side==="player"&&u.hp>0).length;
+  banner(end==="win"?"VICTORY":"DEFEAT",1600);sfx("bell");
+  $("endScreen").innerHTML="<h2>"+(end==="win"?"VICTORY":"DEFEAT")+"</h2><p>"+
+    (end==="win"?"The Cinder Choir is silenced and the bell still rings over the sea of clouds."
+                :"The bell's voice fades into the ash. The choir sings on — for now.")+
+    "<br>Finished on turn "+Math.min(S.round,S.limit)+" · Bellwardens standing: "+alive+
+    " · Bell HP: "+Math.max(0,S.bellHp)+"/"+S.bellMax+" · Difficulty: "+DIFF[S.diff].label+"</p>"+
+    '<div>'+(end==="win"&&S.mapIdx<2?'<button class="primary" id="btnNext">Next Map</button> ':"")+
+    '<button class="primary" id="btnRetry">Retry Map</button></div>';
+  $("endScreen").style.display="flex";
+  const nx=$("btnNext");if(nx)nx.addEventListener("click",()=>loadMap(S.mapIdx+1,S.diff));
+  $("btnRetry").addEventListener("click",()=>loadMap(S.mapIdx,S.diff));
+  render();return true;}
+async function advanceTurn(){
+  if(finishIfEnded())return;
+  const act=activeUnit();if(act)act.acted=true;
+  S.undo=null;abilityMode=false;
+  let next=turnOrder(S.units).find(u=>!u.acted);
+  if(!next){ /* new round: bell effects, cooldowns tick, shields fade */
+    const bellTile=findBell();
+    const occupant=bellTile?unitAt(bellTile.x,bellTile.y):null;
+    if(occupant&&occupant.side==="player"){S.units.filter(u=>u.side==="player"&&u.hp>0)
+      .forEach(u=>u.hp=Math.min(u.maxHp,u.hp+2));log("The bell tolls: Bellwardens recover 2 HP.");sfx("bell");}
+    if(occupant&&occupant.side==="enemy"){S.bellHp-=5;log(occupant.name+" strikes the bell! Bell HP "+Math.max(0,S.bellHp)+".");}
+    S.units.forEach(u=>{u.acted=false;u.moved=false;u.attacked=false;u.shield=0;u.extraMove=0;if(u.cd>0)u.cd--;});
+    S.round++;
+    if(finishIfEnded()){render();return;}
+    banner("TURN "+S.round,900);
+    next=turnOrder(S.units)[0];}
+  S.activeId=next.id;selected=next;cursor={x:next.x,y:next.y};render();
+  if(next.side==="enemy"&&!S.over){banner("ENEMY TURN",800);await sleep(500);await runEnemy(next);}}
+function findBell(){for(let y=0;y<S.map.rows.length;y++){const x=S.map.rows[y].indexOf("B");if(x>=0)return{x,y};}return null;}
+async function runEnemy(e){
+  if(busy||S.over||e.hp<=0)return;busy=true;renderButtons();
+  const plan=planEnemy(e);
+  if(plan.dest&&(plan.dest.x!==e.x||plan.dest.y!==e.y)){
+    const reach=reachable(S.map,S.units,e,e.move),r=reach.get(key(plan.dest.x,plan.dest.y));
+    if(r)await animateMove(e,r.path);}
+  e.moved=true;
+  const target=plan.target&&plan.target.hp>0?plan.target:aiChooseTarget(S.map,e,S.units.filter(u=>u.side==="player"));
+  if(e.cls==="vex"&&e.cd===0&&e.hp<e.maxHp*0.5&&e.summons<2){
+    const spot=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>({x:e.x+dx,y:e.y+dy}))
+      .find(p=>p.x>=0&&p.y>=0&&p.y<S.map.rows.length&&p.x<S.map.rows[0].length&&
+        isFinite(terrainAt(S.map,p.x,p.y).cost)&&!unitAt(p.x,p.y));
+    if(spot){const c=CLASSES.acolyte,st=applyDifficulty("acolyte",S.diff);
+      S.units.push({id:++uid,cls:"acolyte",name:"Choirling",x:spot.x,y:spot.y,side:"enemy",label:c.label,
+        hp:st.hp,maxHp:st.hp,move:c.move,rmin:c.rmin,rmax:c.rmax,atk:st.atk,def:c.def,init:c.init,
+        ability:c.ability,cdMax:c.cdMax,abDesc:c.abDesc,boss:false,cd:0,acted:true,moved:true,attacked:true,shield:0,extraMove:0,summons:0});
+      e.summons++;e.cd=e.cdMax;e.attacked=true;sfx("ability");
+      log("Choirmaster Vex tolls Doom Toll and summons a Choirling!");render();await sleep(600);}}
+  else if(plan.canAttack&&target){
+    e.attacked=true;
+    if(plan.useAbility){e.cd=e.cdMax;sfx("ability");
+      if(e.boss){const victims=S.units.filter(u=>u.side==="player"&&u.hp>0&&Math.abs(u.x-target.x)+Math.abs(u.y-target.y)<=1);
+        for(const v of victims)await strike(e,v,2,"Doom Toll");}
+      else await strike(e,target,e.cls==="brute"?5:3,e.ability);}
+    else await strike(e,target,0);}
+  else log(e.name+(plan.retreat?" retreats, wounded.":" advances toward the Bellwardens."));
+  busy=false;render();
+  if(!finishIfEnded())await advanceTurn();}
+/* ================= PLAYER ACTIONS ================= */
+async function onTile(x,y){
+  if(busy||S.over)return;
+  cursor={x,y};
+  const act=activeUnit(),u=unitAt(x,y);
+  if(!act||act.side!=="player"){if(u){selected=u;render();}return;}
+  if(abilityMode){await useTargetedAbility(act,x,y);return;}
+  if(u&&u.side==="enemy"&&!act.attacked){
+    const{rmin,rmax}=effRange(S.map,act),d=dist(act,u);
+    if(d>=rmin&&d<=rmax){busy=true;act.attacked=true;S.undo=null;selected=act;
+      await strike(act,u,0);busy=false;render();
+      if(!finishIfEnded()&&act.moved)await advanceTurn();return;}
+    selected=u;sfx("click");render();return;}
+  if(u){selected=u;sfx("click");render();return;}
+  if(!act.moved){
+    const reach=reachable(S.map,S.units,act,act.move+act.extraMove),r=reach.get(key(x,y));
+    if(r&&!(x===act.x&&y===act.y)){
+      S.undo={unitId:act.id,x:act.x,y:act.y};busy=true;selected=act;
+      await animateMove(act,r.path);act.moved=true;busy=false;
+      log(act.name+" moves to "+terrainAt(S.map,x,y).name+". "+(act.attacked?"":"Now attack a red target or End Turn."));
+      render();if(act.attacked)await advanceTurn();return;}}
+  render();}
+async function useTargetedAbility(act,x,y){
+  abilityMode=false;
+  if(act.cls==="archer"){
+    const dx=Math.sign(x-act.x),dy=Math.sign(y-act.y);
+    if(!((dx===0)!==(dy===0))||Math.abs(x-act.x)+Math.abs(y-act.y)>4){
+      log("Piercing Shot needs a straight horizontal/vertical line within 4 tiles.");render();return;}
+    const targets=[];let cx=act.x,cy=act.y;
+    for(let i=0;i<4;i++){cx+=dx;cy+=dy;
+      if(cx<0||cy<0||cy>=S.map.rows.length||cx>=S.map.rows[0].length)break;
+      if(S.map.rows[cy][cx]==="L")break;
+      const t=unitAt(cx,cy);if(t&&t.side==="enemy")targets.push(t);}
+    if(!targets.length){log("Piercing Shot: no enemy in that line.");render();return;}
+    busy=true;act.attacked=true;act.cd=act.cdMax;S.undo=null;sfx("ability");
+    for(const t of targets)await strike(act,t,2,"Piercing Shot");
+    busy=false;render();if(!finishIfEnded()&&act.moved)await advanceTurn();return;}
+  if(act.cls==="bellmage"){
+    if(Math.abs(x-act.x)+Math.abs(y-act.y)>3){log("Toll Nova center must be within range 3.");render();return;}
+    const targets=S.units.filter(u=>u.side==="enemy"&&u.hp>0&&Math.abs(u.x-x)<=1&&Math.abs(u.y-y)<=1);
+    if(!targets.length){log("Toll Nova: no enemy in that 3x3 area.");render();return;}
+    busy=true;act.attacked=true;act.cd=act.cdMax;S.undo=null;sfx("bell");banner("TOLL NOVA",700);
+    for(const t of targets)await strike(act,t,1,"Toll Nova");
+    busy=false;render();if(!finishIfEnded()&&act.moved)await advanceTurn();return;}
+  render();}
+async function useAbility(){
+  const act=activeUnit();
+  if(busy||S.over||!act||act.side!=="player"||act.cd>0||act.attacked)return;
+  selected=act;
+  if(act.cls==="warden"){
+    act.cd=act.cdMax;act.attacked=true;S.undo=null;
+    S.units.filter(u=>u.side==="player"&&u.hp>0&&dist(u,act)<=1).forEach(u=>u.shield=3);
+    sfx("ability");log(act.name+" raises Shield Wall: +3 Defense to nearby Bellwardens.");render();
+    if(act.moved)await advanceTurn();return;}
+  if(act.cls==="runner"){
+    act.cd=act.cdMax;act.extraMove+=2;act.moved=false;S.undo=null;
+    sfx("ability");log(act.name+" Dashes: +2 movement. Blue tiles refreshed.");render();return;}
+  abilityMode=true;sfx("click");
+  log(act.cls==="archer"?"Piercing Shot: click an enemy in a straight line (up to 4 tiles)."
+                        :"Toll Nova: click the center tile of the 3x3 blast (range 3).");
+  render();}
+function undoMove(){
+  const act=activeUnit();
+  if(busy||!act||!S.undo||act.attacked||S.undo.unitId!==act.id)return;
+  act.x=S.undo.x;act.y=S.undo.y;act.moved=false;S.undo=null;selected=act;
+  sfx("click");log(act.name+" undoes the move. Choose a new path.");render();}
+/* ================= INPUT ================= */
+$("btnEnd").addEventListener("click",async()=>{const a=activeUnit();
+  if(busy||S.over||!a||a.side!=="player")return;sfx("click");log(a.name+" ends the turn.");await advanceTurn();});
+$("btnUndo").addEventListener("click",undoMove);
+$("btnAbility").addEventListener("click",useAbility);
+$("btnSound").addEventListener("click",()=>{muted=!muted;renderButtons();if(!muted)sfx("click");
+  log(muted?"Sound muted.":"Sound on.");});
+$("btnHelp").addEventListener("click",()=>{$("tutModal").style.display="flex";sfx("click");});
+$("btnCloseTut").addEventListener("click",()=>$("tutModal").style.display="none");
+$("tutModal").addEventListener("click",e=>{if(e.target.id==="tutModal")$("tutModal").style.display="none";});
+$("selMap").addEventListener("change",e=>loadMap(+e.target.value,S.diff));
+$("selDiff").addEventListener("change",e=>loadMap(S.mapIdx,e.target.value));
+document.addEventListener("keydown",async e=>{
+  const k=e.key.toLowerCase();
+  if(k==="escape"){$("tutModal").style.display="none";abilityMode=false;render();return;}
+  if(k==="h"||k==="?"){$("tutModal").style.display="flex";return;}
+  if(k==="m"){$("btnSound").click();return;}
+  if(busy||S.over)return;
+  const W=S.map.rows[0].length,H=S.map.rows.length;
+  const moves={arrowup:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1],arrowleft:[-1,0],a:null,arrowright:[1,0],d:[1,0]};
+  if(k==="a"&&!e.ctrlKey&&!e.metaKey){await useAbility();return;}
+  if(moves[k]){e.preventDefault();
+    cursor.x=Math.max(0,Math.min(W-1,cursor.x+moves[k][0]));
+    cursor.y=Math.max(0,Math.min(H-1,cursor.y+moves[k][1]));
+    render();onHover(cursor.x,cursor.y);return;}
+  if(k==="enter"||k===" "){e.preventDefault();await onTile(cursor.x,cursor.y);return;}
+  if(k==="e"){$("btnEnd").click();return;}
+  if(k==="u"){undoMove();return;}
+  if(k==="tab"||k==="q"){e.preventDefault();
+    const allies=turnOrder(S.units).filter(u=>u.side==="player");
+    const i=allies.findIndex(u=>selected&&u.id===selected.id);
+    selected=allies[(i+1)%allies.length];cursor={x:selected.x,y:selected.y};sfx("click");render();return;}
+  if(["1","2","3"].includes(k))loadMap(+k-1,S.diff);});
+window.addEventListener("resize",()=>{if(S)render();});
+/* Deterministic start: Map 1, Standard, Lyra the Archer active with ranges shown.
+   Optional deep-link params (?map=3&diff=brutal&help=1) only change the opening
+   view for screenshots/sharing; plain load is always the frame above. */
+const _q=new URLSearchParams(location.search);
+loadMap(Math.max(0,Math.min(2,(+_q.get("map")||1)-1)),
+        DIFF[_q.get("diff")]?_q.get("diff"):"standard");
+if(_q.get("help"))$("tutModal").style.display="flex";
+</script>
+</body>
+</html>
